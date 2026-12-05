@@ -1,0 +1,37 @@
+name: Publish Android 4.1.1 test prerelease
+on:
+  push:
+    tags: [android-4.1.1-beta-test]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47540685174
+          name: SLMtune-android-57a53b66edefb16b3602cd92a9a36caf89cc9129
+          path: out
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: |
+            Тестовый предрелиз SLMtune для Android 4.1.1.
+
+            - Вкладки «Маршрутов» прокручиваются. На узких экранах нижнее меню показывает иконки.
+            - DNS VPN получает отдельный маршрут. Проверка на главном экране идёт через выбранный сервер.
+            - Для большинства телефонов и профилей VLESS XHTTP подходит Full ARM64.
+
+            APK подписаны тестовым ключом GitHub Actions. Установка поверх официальной 4.1 beta невозможна.
+            При удалении старой версии её локальные настройки и профили могут быть потеряны.
+            Проверка открытия сайтов на телефоне с исходной проблемой ещё предстоит.
+        run: |
+          cd out
+          sha256sum --strict -c SHA256SUMS.txt
+          test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 7
+          printf '%s\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" ./*.apk SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "SLMtune Android 4.1.1 beta — тестовая сборка" --notes-file "$RUNNER_TEMP/notes.md"
+
