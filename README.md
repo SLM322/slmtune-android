@@ -169,7 +169,7 @@ GNU GPL версии 3 (файл [`LICENSE`](LICENSE)), как и ядро [sing
 
 Локально нужны JDK 17 и 21, Android SDK (platform 37.1, build-tools 37), NDK r29, Go 1.25+, Python 3.
 
-1. **Отдельные ядра** (для полной версии): `python3 tools/fetch_cores.py` скачивает последние релизы, сверяет SHA-256 с опубликованными проектами и кладёт их в `app/src/full/jniLibs` и `app/src/full/assets`.
+1. **Отдельные ядра** (для полной версии): `python3 tools/fetch_cores.py` скачивает закреплённые версии, сверяет SHA-256 с опубликованными проектами и кладёт их в `app/src/full/jniLibs` и `app/src/full/assets`.
 2. **Ядро sing-box**: исходники `v1.14.4`, затем `go run ./cmd/internal/build_libbox -target android` с `JAVA_HOME` на OpenJDK 17. Готовый `libbox.aar` положить в `app/libs/`.
 3. **Приложение**: `./gradlew assembleFullRelease assembleLiteRelease`. APK — в `app/build/outputs/apk/<full|lite>/release/`.
 4. **Проверки**: `./gradlew testFullDebugUnitTest`. С `SLM_SINGBOX`, указывающим на sing-box, каждый сгенерированный конфиг проверяется самим sing-box; рядом лежащий `xray` проверяет конфиги Xray; `SLM_SSH_TEST="порт|authorized_keys|ключ_сервера.pub"` включает живую проверку SSH.
