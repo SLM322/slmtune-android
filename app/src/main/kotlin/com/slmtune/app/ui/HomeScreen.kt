@@ -64,11 +64,15 @@ fun HomeScreen(activity: MainActivity, onServers: () -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(status) { while (status == VpnState.Status.Started) { now = System.currentTimeMillis(); delay(1000) } }
 
+    val mixedPort by VpnState.mixedPort.collectAsState()
+    var exit by remember(status, mixedPort) { mutableStateOf<String?>(null) }
+    val verified = exit?.startsWith("Выход VPN") == true
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("SLMtune", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Slm.Text)
             Spacer(Modifier.width(10.dp))
-            Text("4.1 beta", fontSize = 12.sp, color = Slm.Text3)
+            Text(com.slmtune.app.BuildConfig.VERSION_NAME, fontSize = 12.sp, color = Slm.Text3)
         }
 
         // ---- the big button ----
@@ -78,7 +82,7 @@ fun HomeScreen(activity: MainActivity, onServers: () -> Unit) {
             Box(
                 Modifier.size(168.dp).clip(CircleShape)
                     .background(if (on) Brush.linearGradient(listOf(Slm.Card2, Slm.Card)) else Slm.Gradient)
-                    .border(2.dp, if (on) Slm.Ok else if (busy) Slm.Warn else Slm.Accent2, CircleShape)
+                    .border(2.dp, if (verified) Slm.Ok else if (on || busy) Slm.Warn else Slm.Accent2, CircleShape)
                     .clickable(enabled = !busy) { activity.toggleVpn() },
                 contentAlignment = Alignment.Center,
             ) {
@@ -96,11 +100,15 @@ fun HomeScreen(activity: MainActivity, onServers: () -> Unit) {
         }
         Text(
             when (status) {
-                VpnState.Status.Started -> "Подключено · " + duration(now - since)
+                VpnState.Status.Started -> when {
+                    verified -> "Подключено · " + duration(now - since)
+                    exit == null -> "Проверяю доступ через VPN…"
+                    else -> "VPN запущен · доступ не подтверждён"
+                }
                 VpnState.Status.Stopped -> "Отключено"
                 else -> coreStatus.ifEmpty { "…" }
             },
-            Modifier.fillMaxWidth(), color = if (on) Slm.Ok else Slm.Text2, fontSize = 14.sp,
+            Modifier.fillMaxWidth(), color = if (verified) Slm.Ok else if (on) Slm.Warn else Slm.Text2, fontSize = 14.sp,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         if (on) Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.Center) {
@@ -114,14 +122,12 @@ fun HomeScreen(activity: MainActivity, onServers: () -> Unit) {
             Text(it, Modifier.fillMaxWidth().padding(top = 10.dp).background(Slm.Tint, RoundedCornerShape(10.dp)).padding(12.dp), color = Slm.Err, fontSize = 13.sp)
         }
         // What the internet sees now: the exit IP and country through the tunnel (a working VPN shows the server's).
-        var exit by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(status) {
-            exit = null
-            if (status == VpnState.Status.Started) {
+        LaunchedEffect(status, mixedPort) {
+            if (status == VpnState.Status.Started && mixedPort > 0) {
                 delay(1500)
                 // Slow tunnels (Tor's first circuits) may need a few tries.
                 for (attempt in 1..3) {
-                    exit = withContext(Dispatchers.IO) { exitInfo() }
+                    exit = withContext(Dispatchers.IO) { exitInfo(mixedPort) }
                     if (exit?.startsWith("Нет") != true || status != VpnState.Status.Started) break
                     delay(3000)
                 }
@@ -178,15 +184,22 @@ fun HomeScreen(activity: MainActivity, onServers: () -> Unit) {
 }
 
 /** "Вы в интернете как 104.28.x.x · NL · WARP" from Cloudflare's trace page (the app's own traffic goes through the tunnel). */
-fun exitInfo(): String = runCatching {
+private fun exitInfo(port: Int): String = runCatching {
     // Through sing-box's local inbound: with separate cores running the app itself is outside the tunnel.
-    val port = com.slmtune.app.service.VpnState.mixedPort.value
-    val proxy = if (port > 0) java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port)) else java.net.Proxy.NO_PROXY
+    require(port > 0)
+    val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", port))
     val c = java.net.URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as java.net.HttpURLConnection
     c.connectTimeout = 15000
     c.readTimeout = 15000
-    val kv = c.inputStream.use { String(it.readBytes()) }.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
-    "Вы в интернете как ${kv["ip"]} · ${kv["loc"]}" + if (kv["warp"] == "on" || kv["warp"] == "plus") " · WARP" else ""
+    c.instanceFollowRedirects = false
+    try {
+        check(c.responseCode == 200)
+        val kv = c.inputStream.use { String(it.readBytes()) }.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        check(!kv["ip"].isNullOrBlank())
+        "Выход VPN ${kv["ip"]} · ${kv["loc"]}" + if (kv["warp"] == "on" || kv["warp"] == "plus") " · WARP" else ""
+    } finally {
+        c.disconnect()
+    }
 }.getOrElse { "Нет ответа через VPN: ${it.message}" }
 
 fun duration(ms: Long): String {

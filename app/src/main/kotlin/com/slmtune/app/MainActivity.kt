@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.slmtune.app.core.Importer
 import com.slmtune.app.core.Lists
@@ -165,12 +169,20 @@ class MainActivity : ComponentActivity() {
         Scaffold(
             containerColor = Slm.Ink,
             bottomBar = {
-                NavigationBar(containerColor = Slm.Card) {
-                    tabs.forEachIndexed { i, (title, icon) ->
-                        NavigationBarItem(
-                            selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, title) }, label = { Text(title, maxLines = 1, softWrap = false, fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp)) },
-                            colors = NavigationBarItemDefaults.colors(indicatorColor = Slm.Tint, selectedIconColor = Slm.Accent2, selectedTextColor = Slm.Text),
-                        )
+                BoxWithConstraints {
+                    val showLabels = maxWidth >= 400.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                    NavigationBar(containerColor = Slm.Card) {
+                        tabs.forEachIndexed { i, (title, icon) ->
+                            NavigationBarItem(
+                                selected = tab == i,
+                                onClick = { tab = i },
+                                icon = { Icon(icon, if (showLabels) null else title) },
+                                label = if (showLabels) ({ Text(title, maxLines = 1, softWrap = false, fontSize = 11.sp) }) else null,
+                                colors = NavigationBarItemDefaults.colors(
+                                    indicatorColor = Slm.Tint, selectedIconColor = Slm.Accent2, selectedTextColor = Slm.Text,
+                                ),
+                            )
+                        }
                     }
                 }
             },

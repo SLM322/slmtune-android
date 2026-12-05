@@ -49,9 +49,14 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
         }
 
         if (options.autoRoute) {
+            val dnsRoutes = mutableListOf<String>()
             if (options.dnsMode.value != Libbox.DNSModeDisabled) {
                 val dns = options.dnsServerAddress
-                while (dns.hasNext()) builder.addDnsServer(dns.next())
+                while (dns.hasNext()) {
+                    val address = dns.next()
+                    builder.addDnsServer(address)
+                    dnsRoutes += address
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val r4 = options.inet4RouteAddress
@@ -81,6 +86,12 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
                     val a = r6.next()
                     builder.addRoute(a.address(), a.prefix())
                 }
+            }
+
+            // The virtual DNS address can be inside an excluded LAN subnet.
+            // A host route keeps DNS from being sent to the physical network.
+            for (address in dnsRoutes) {
+                builder.addRoute(address, if (':' in address) 128 else 32)
             }
 
             // Per-app: from OverrideOptions set by BoxService ("Приложения" screen).

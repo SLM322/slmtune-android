@@ -64,6 +64,9 @@ object ConfigBuilder {
         val rules = buildJsonArray {
             add(buildJsonObject { put("action", "sniff") })
             add(buildJsonObject { put("protocol", "dns"); put("action", "hijack-dns") })
+            if (mixedPort > 0) add(buildJsonObject {
+                put("inbound", arr(listOf("mixed-in"))); put("action", "route"); put("outbound", "proxy")
+            })
             add(buildJsonObject { put("ip_is_private", true); put("action", "route"); put("outbound", "direct") })
             if (blockTags.isNotEmpty()) add(buildJsonObject { put("rule_set", arr(blockTags)); put("action", "reject") })
             // The user's own rules win over everything below.
@@ -119,7 +122,7 @@ object ConfigBuilder {
                 add(buildJsonObject {
                     put("type", "tun"); put("tag", "tun-in")
                     put("address", arr(if (s.ipv6) listOf("172.19.0.1/30", "fdfe:dcba:9876::1/126") else listOf("172.19.0.1/30")))
-                    put("mtu", 9000)
+                    put("mtu", 1400)
                     put("auto_route", true)
                     put("strict_route", true)
                     put("stack", "mixed")

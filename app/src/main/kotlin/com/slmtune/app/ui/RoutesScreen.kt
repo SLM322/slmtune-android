@@ -24,7 +24,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
@@ -55,10 +55,10 @@ fun RoutesScreen() {
 
     Column(Modifier.fillMaxSize()) {
         Text("Маршруты", Modifier.padding(start = 14.dp, top = 14.dp, bottom = 8.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Slm.Text)
-        TabRow(tab, containerColor = Slm.Ink, contentColor = Slm.Text, indicator = { pos ->
+        ScrollableTabRow(tab, edgePadding = 0.dp, containerColor = Slm.Ink, contentColor = Slm.Text, indicator = { pos ->
             TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[tab]), color = Slm.Accent)
         }) {
-            tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, fontSize = 13.sp) }) }
+            tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, fontSize = 13.sp, maxLines = 1, softWrap = false) }) }
         }
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             when (tab) {
