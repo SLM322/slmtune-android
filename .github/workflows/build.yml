@@ -38,7 +38,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version: "1.27.3"
           cache: false
 
       - name: Android NDK
@@ -51,10 +51,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/libs/libbox.aar
-          key: libbox-${{ env.SING_BOX_VERSION }}-ndk${{ env.NDK_VERSION }}
+          key: libbox-go1.27.3-${{ env.SING_BOX_VERSION }}-ndk${{ env.NDK_VERSION }}
 
       - name: Build libbox (sing-box ${{ env.SING_BOX_VERSION }})
         if: steps.libbox.outputs.cache-hit != 'true'
+        env:
+          GOMAXPROCS: '2'
+          GOFLAGS: '-p=2'
         run: |
           git clone --depth 1 --branch "$SING_BOX_VERSION" https://github.com/SagerNet/sing-box.git "$RUNNER_TEMP/sing-box"
           cd "$RUNNER_TEMP/sing-box"
