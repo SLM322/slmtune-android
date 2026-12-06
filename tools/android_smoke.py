@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.slmtune.app"
 PROBE_IP = "192.0.2.23"
+HOST_IP = "10.0.2.2"
 BODY = b"slmtune-tun-ok"
 
 
@@ -64,21 +65,26 @@ def tap(label):
 
 
 def probe(port=None):
-    destination = f"127.0.0.1 {port}" if port else f"{PROBE_IP} 80"
-    socks = r"\005\001\000\005\001\000\001\300\000\002\027\000\120" if port else ""
-    http = fr"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n"
-    command = f"printf '{socks}{http}' | toybox nc -w 3 {destination}"
-    return BODY.decode() in adb("shell", command, check=False, timeout=12)
+    address, target_port = (HOST_IP, port) if port else (PROBE_IP, 80)
+    socks = bytes((5, 1, 0, 5, 1, 0, 1, 192, 0, 2, 23, 0, 80)) if port else b""
+    http = f"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n".encode()
+    result = subprocess.run(
+        ["adb", "shell", "-T", "toybox", "nc", "-w", "3", "-W", "5", address, str(target_port)],
+        input=socks + http, capture_output=True, timeout=12,
+    )
+    if port:
+        print(f"Fixture control: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}", flush=True)
+    return BODY in result.stdout
 
 
 def verify(apk, port):
-    assert probe(port), "Guest cannot reach the fixture via adb reverse"
+    assert probe(port), "Guest cannot reach the fixture on the emulator host"
     adb("install", "-g", apk, timeout=120)
     adb("shell", "appops", "set", PACKAGE, "ACTIVATE_VPN", "allow")
     adb(
         "shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity",
         "-a", "android.intent.action.SEND", "-t", "text/plain", "--es",
-        "android.intent.extra.TEXT", f"socks://127.0.0.1:{port}#Smoke",
+        "android.intent.extra.TEXT", f"socks://{HOST_IP}:{port}#Smoke",
     )
     find_button("Smoke")
     tap("Всё кроме РФ")
@@ -107,7 +113,6 @@ def main():
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            adb("reverse", f"tcp:{port}", f"tcp:{port}")
             verify(args.apk, port)
         except Exception:
             adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
@@ -115,8 +120,6 @@ def main():
             print(adb("shell", "ip", "addr"))
             print(adb("logcat", "-d", "-s", "AndroidRuntime", "SLMtuneVpn", "Vpn"))
             raise
-        finally:
-            adb("reverse", "--remove", f"tcp:{port}", check=False)
 
 
 if __name__ == "__main__":
