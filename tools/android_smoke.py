@@ -1,8 +1,11 @@
 """Install a release APK and check TCP through Android's VPN from the shell UID."""
 
 import argparse
+import hashlib
+import io
 import ipaddress
 import json
+import os
 import re
 import select
 import shlex
@@ -13,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -108,11 +112,20 @@ def probe(port=None):
     return BODY in result.stdout
 
 
-def start_xhttp(apk, socks_port, directory):
+def start_xhttp(socks_port, directory):
     profile_id = str(uuid.uuid4())
-    port = 17443
-    with zipfile.ZipFile(apk) as archive:
-        executable = archive.extract("lib/x86_64/libxray.so", directory)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    archive_url = "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-64.zip"
+    with urllib.request.urlopen(archive_url, timeout=60) as download:
+        data = download.read()
+    expected = "e4bd9119f50ae7c41658b1abd0679ae06f98bd864a2907ff33f2f2cf7081b214"
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError("Unexpected checksum for the Xray test server")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        executable = archive.extract("xray", directory)
+    os.chmod(executable, 0o700)
     config = {
         "inbounds": [{
             "listen": "127.0.0.1",
@@ -126,21 +139,68 @@ def start_xhttp(apk, socks_port, directory):
         }],
         "outbounds": [{
             "protocol": "socks",
-            "settings": {"servers": [{"address": HOST_IP, "port": socks_port}]},
+            "settings": {"servers": [{"address": "127.0.0.1", "port": socks_port}]},
         }],
     }
     config_path = f"{directory}/server.json"
     with open(config_path, "w", encoding="utf-8") as file:
         json.dump(config, file)
-    adb("push", executable, "/data/local/tmp/slmtune-xray")
-    adb("push", config_path, "/data/local/tmp/slmtune-xray-server.json")
-    adb("shell", "chmod", "700", "/data/local/tmp/slmtune-xray")
-    process = subprocess.Popen([
-        "adb", "shell", "/data/local/tmp/slmtune-xray", "run", "-c",
-        "/data/local/tmp/slmtune-xray-server.json",
-    ])
-    url = f"vless://{profile_id}@127.0.0.1:{port}?type=xhttp&mode=stream-one&path=%2Fslmtune-smoke#Smoke"
+    process = subprocess.Popen([executable, "run", "-c", config_path])
+    try:
+        check_xhttp_peer(executable, port, profile_id, directory)
+    except Exception:
+        process.terminate()
+        process.wait(timeout=10)
+        raise
+    url = f"vless://{profile_id}@{HOST_IP}:{port}?type=xhttp&mode=stream-one&path=%2Fslmtune-smoke#Smoke"
     return process, url
+
+
+def check_xhttp_peer(executable, port, profile_id, directory):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        control_port = listener.getsockname()[1]
+    client_config = {
+        "log": {"loglevel": "debug"},
+        "inbounds": [{"listen": "127.0.0.1", "port": control_port, "protocol": "socks"}],
+        "outbounds": [{
+            "protocol": "vless",
+            "settings": {"vnext": [{
+                "address": "127.0.0.1", "port": port,
+                "users": [{"id": profile_id, "encryption": "none"}],
+            }]},
+            "streamSettings": {
+                "network": "xhttp", "security": "none",
+                "xhttpSettings": {"path": "/slmtune-smoke", "mode": "stream-one", "xPaddingBytes": "100-1000"},
+            },
+        }],
+    }
+    config_path = f"{directory}/control.json"
+    with open(config_path, "w", encoding="utf-8") as file:
+        json.dump(client_config, file)
+    client = subprocess.Popen([executable, "run", "-c", config_path])
+    try:
+        for _ in range(10):
+            try:
+                connection = socket.create_connection(("127.0.0.1", control_port), timeout=5)
+                break
+            except ConnectionRefusedError:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("The XHTTP control client did not start")
+        with connection, connection.makefile("rb") as response:
+            connection.sendall(bytes((5, 1, 0)))
+            assert response.read(2) == b"\x05\x00"
+            connection.sendall(bytes((5, 1, 0, 1, 192, 0, 2, 23, 0, 80)))
+            assert response.read(10).startswith(b"\x05\x00")
+            connection.sendall(f"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n".encode())
+            while response.readline() not in (b"\r\n", b""):
+                pass
+            assert response.read(len(BODY)) == BODY, "The XHTTP test peer failed the host control probe"
+        print("XHTTP peer passed the independent host control probe.", flush=True)
+    finally:
+        client.terminate()
+        client.wait(timeout=10)
 
 
 def verify(apk, server, profile):
@@ -198,7 +258,7 @@ def main():
             port = server.server_address[1]
             profile = f"socks://{HOST_IP}:{port}#Smoke"
             if args.transport == "xhttp":
-                peer, profile = start_xhttp(args.apk, port, directory)
+                peer, profile = start_xhttp(port, directory)
             verify(args.apk, server, profile)
         except Exception:
             adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
