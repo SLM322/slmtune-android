@@ -17,15 +17,24 @@ import java.net.URI
 object ConfigBuilder {
     private fun arr(items: Collection<String>) = JsonArray(items.distinct().map { JsonPrimitive(it) })
 
-    /** "https://1.1.1.1/dns-query" → a sing-box 1.12+ DNS server object. */
     private fun dnsServer(tag: String, url: String, detour: String?): JsonObject {
-        val u = runCatching { URI(url) }.getOrNull()
+        val value = url.trim()
+        if (detour == null && (value.isEmpty() || value == "local" || value == "https://77.88.8.8/dns-query")) {
+            return buildJsonObject { put("type", "local"); put("tag", tag) }
+        }
+        val address = value.ifEmpty { "https://1.1.1.1/dns-query" }
+        val u = if ("://" in address) URI(address) else URI("udp://$address")
+        val type = u.scheme.lowercase()
+        val host = u.host?.removeSurrounding("[", "]")
+        require(type in setOf("https", "tls", "tcp", "udp") && host != null && u.port in -1..65535 && u.port != 0) {
+            "Некорректный адрес DNS: $tag."
+        }
         return buildJsonObject {
-            when (u?.scheme) {
-                "https" -> { put("type", "https"); put("server", u.host); if (!u.path.isNullOrEmpty() && u.path != "/dns-query") put("path", u.path) }
-                "tls" -> { put("type", "tls"); put("server", u.host) }
-                else -> { put("type", "udp"); put("server", url.substringAfter("://").ifBlank { "1.1.1.1" }) }
-            }
+            put("type", type)
+            put("server", host)
+            if (u.port > 0) put("server_port", u.port)
+            if (type == "https" && !u.rawPath.isNullOrEmpty() && u.rawPath != "/dns-query") put("path", u.rawPath)
+            if (':' !in host && host.any { it.isLetter() }) put("domain_resolver", "bootstrap-dns")
             put("tag", tag)
             if (detour != null) put("detour", detour)
         }
@@ -111,6 +120,7 @@ object ConfigBuilder {
             putJsonObject("log") { put("level", "warn"); put("timestamp", true) }
             putJsonObject("dns") {
                 putJsonArray("servers") {
+                    add(buildJsonObject { put("type", "local"); put("tag", "bootstrap-dns") })
                     add(dnsServer("remote-dns", s.remoteDns, "proxy"))
                     add(dnsServer("direct-dns", s.directDns, null))
                 }

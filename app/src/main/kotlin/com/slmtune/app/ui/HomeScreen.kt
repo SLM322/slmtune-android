@@ -120,9 +120,9 @@ fun HomeScreen(
     }
     val statusText = when (status) {
         VpnState.Status.Started -> when {
-            verified -> "Подключено · " + duration((now - since).coerceAtLeast(0))
-            exit == null -> "Проверяю доступ через VPN…"
-            else -> "VPN запущен · доступ не подтверждён"
+            verified -> "Туннель запущен · " + duration((now - since).coerceAtLeast(0))
+            exit == null -> "Туннель запущен · проверяю сервер…"
+            else -> "Туннель запущен · сервер не ответил на проверку"
         }
         VpnState.Status.Stopped -> "Отключено"
         VpnState.Status.Starting -> coreStatus.ifBlank { "Подключение…" }
@@ -166,13 +166,13 @@ fun HomeScreen(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
-                    onClick = activity::toggleVpn, modifier = Modifier.weight(1f), enabled = !busy,
+                    onClick = activity::toggleVpn, modifier = Modifier.weight(1f), enabled = status != VpnState.Status.Stopping,
                     shape = RoundedCornerShape(9.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Slm.Accent, contentColor = Color.White),
                 ) {
                     Icon(Icons.Filled.PowerSettingsNew, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (on) "Отключить" else "Подключить", fontWeight = FontWeight.SemiBold)
+                    Text(if (on || busy) "Отключить" else "Подключить", fontWeight = FontWeight.SemiBold)
                 }
                 Surface(
                     onClick = onServers, shape = RoundedCornerShape(9.dp),

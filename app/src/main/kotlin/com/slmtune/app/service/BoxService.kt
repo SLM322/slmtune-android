@@ -23,15 +23,18 @@ import com.slmtune.app.R
 import com.slmtune.app.core.ConfigBuilder
 import com.slmtune.app.core.ExtraCores
 import com.slmtune.app.core.Lists
+import com.slmtune.app.core.Settings
 import com.slmtune.app.core.Store
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.OverrideOptions
 import io.nekohasekai.libbox.SystemProxyStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,7 +73,13 @@ class BoxService(private val service: Service, private val platform: PlatformInt
 
         fun start(context: Context) {
             VpnState.error.value = null
-            ContextCompat.startForegroundService(context, Intent(context, VPNService::class.java))
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, VPNService::class.java))
+            } catch (e: IllegalStateException) {
+                VpnState.error.value = "Android не разрешил фоновый запуск VPN. Подключитесь из приложения."
+            } catch (e: SecurityException) {
+                VpnState.error.value = e.message ?: "Android не разрешил запуск VPN."
+            }
         }
 
         fun stop(context: Context) {
@@ -81,6 +90,7 @@ class BoxService(private val service: Service, private val platform: PlatformInt
     var fileDescriptor: ParcelFileDescriptor? = null
     private var commandServer: CommandServer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startJob: Job? = null
     private var speedJob: Job? = null
     private var receiverRegistered = false
     private val cores by lazy { CoreRunner(service, scope) }
@@ -89,7 +99,7 @@ class BoxService(private val service: Service, private val platform: PlatformInt
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == ACTION_STOP) scope.launch { stopService() }
+            if (intent.action == ACTION_STOP) requestStop()
         }
     }
 
@@ -101,7 +111,7 @@ class BoxService(private val service: Service, private val platform: PlatformInt
             ContextCompat.registerReceiver(service, receiver, IntentFilter(ACTION_STOP), ContextCompat.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
         }
-        scope.launch { startService() }
+        startJob = scope.launch { startService() }
         return Service.START_NOT_STICKY
     }
 
@@ -120,22 +130,11 @@ class BoxService(private val service: Service, private val platform: PlatformInt
             val config = ConfigBuilder.build(settings, server, Lists.dir(Application.application), backends, mixed)
             DefaultNetworkMonitor.start()
             val cs = CommandServer(this, platform)
-            cs.start()
             commandServer = cs
-            cs.startOrReloadService(config, OverrideOptions().apply {
-                // "Приложения": only the chosen ones through the VPN, or everything except them.
-                // The separate cores run under the app's own uid and can't protect their sockets: the app
-                // stays outside the tunnel then, or their traffic would loop back into it.
-                val self = if (backends.isEmpty()) listOf(service.packageName) else emptyList()
-                val packages = settings.perAppPackages.filter { it != service.packageName }
-                when (settings.perAppMode) {
-                    "only" -> includePackage = PlatformInterfaceWrapper.StringArray((packages + self).iterator())
-                    "bypass" -> excludePackage = PlatformInterfaceWrapper.StringArray((packages + listOf(service.packageName) - self.toSet()).iterator())
-                    else -> if (backends.isNotEmpty()) excludePackage = PlatformInterfaceWrapper.StringArray(listOf(service.packageName).iterator())
-                }
-            })
+            cs.start()
+            cs.startOrReloadService(config, appOverrides(settings))
             VpnState.mixedPort.value = mixed
-            VpnState.status.value = VpnState.Status.Started
+            if (!VpnState.status.compareAndSet(VpnState.Status.Starting, VpnState.Status.Started)) return
             VpnState.since.value = System.currentTimeMillis()
             showNotification(server.name, "")
             startSpeed()
@@ -144,14 +143,36 @@ class BoxService(private val service: Service, private val platform: PlatformInt
                     delay(2000)
                     if (!cores.alive()) {
                         VpnState.error.value = "Отдельное ядро остановилось. " + synchronized(cores.log) { cores.log.takeLast(2).joinToString(" ") }
-                        stopService()
+                        requestStop()
                         break
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             VpnState.error.value = e.message ?: e.toString()
-            stopService()
+            android.util.Log.e("SLMtuneVpn", "Failed to start VPN", e)
+            requestStop()
+        }
+    }
+
+    private fun appOverrides(settings: Settings) = OverrideOptions().apply {
+        // Child processes share the app UID and cannot call VpnService.protect().
+        val self = listOf(service.packageName)
+        val packages = settings.perAppPackages.filter { it != service.packageName }
+        val hasSeparateCore = backends.isNotEmpty()
+        when (settings.perAppMode) {
+            "only" -> {
+                require(packages.isNotEmpty()) { "В режиме «Только выбранные» выберите хотя бы одно приложение." }
+                includePackage = PlatformInterfaceWrapper.StringArray(
+                    (if (hasSeparateCore) packages else packages + self).iterator(),
+                )
+            }
+            "bypass" -> excludePackage = PlatformInterfaceWrapper.StringArray(
+                (if (hasSeparateCore) packages + self else packages).iterator(),
+            )
+            else -> if (hasSeparateCore) excludePackage = PlatformInterfaceWrapper.StringArray(self.iterator())
         }
     }
 
@@ -179,9 +200,21 @@ class BoxService(private val service: Service, private val platform: PlatformInt
         }
     }
 
-    suspend fun stopService() {
-        if (VpnState.status.value == VpnState.Status.Stopped) return
-        VpnState.status.value = VpnState.Status.Stopping
+    private fun requestStop() {
+        scope.launch(Dispatchers.Main.immediate) {
+            val status = VpnState.status.value
+            if (status != VpnState.Status.Starting && status != VpnState.Status.Started) return@launch
+            if (!VpnState.status.compareAndSet(status, VpnState.Status.Stopping)) {
+                requestStop()
+                return@launch
+            }
+            startJob?.cancelAndJoin()
+            startJob = null
+            withContext(Dispatchers.IO) { stopService() }
+        }
+    }
+
+    private suspend fun stopService() {
         speedJob?.cancel()
         watchJob?.cancel()
         VpnState.mixedPort.value = 0
@@ -207,11 +240,11 @@ class BoxService(private val service: Service, private val platform: PlatformInt
     }
 
     fun onRevoke() {
-        scope.launch { stopService() }
+        requestStop()
     }
 
     fun onDestroy() {
-        scope.launch { stopService() }
+        requestStop()
     }
 
     // ---- notification ----
@@ -243,14 +276,15 @@ class BoxService(private val service: Service, private val platform: PlatformInt
     // ---- CommandServerHandler ----
 
     override fun serviceStop() {
-        scope.launch { stopService() }
+        requestStop()
     }
 
     override fun serviceReload() {
         scope.launch {
             val settings = Store.settings.value
             val server = Store.activeServer() ?: return@launch
-            runCatching { commandServer?.startOrReloadService(ConfigBuilder.build(settings, server, Lists.dir(Application.application), backends, VpnState.mixedPort.value), OverrideOptions()) }
+            if (VpnState.status.value != VpnState.Status.Started) return@launch
+            runCatching { commandServer?.startOrReloadService(ConfigBuilder.build(settings, server, Lists.dir(Application.application), backends, VpnState.mixedPort.value), appOverrides(settings)) }
                 .onFailure { VpnState.error.value = it.message }
         }
     }

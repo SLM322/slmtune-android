@@ -79,7 +79,7 @@ data class Settings(
     /** Cascade entry for every server ("" = off). */
     val cascadeEntryId: String = "",
     val remoteDns: String = "https://1.1.1.1/dns-query",
-    val directDns: String = "https://77.88.8.8/dns-query",
+    val directDns: String = "local",
     val wifiRulesOn: Boolean = false,
     val wifiHome: List<String> = emptyList(),
     /** Unknown Wi-Fi networks: connect automatically. */

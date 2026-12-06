@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
 
     fun toggleVpn() {
         when (VpnState.status.value) {
-            VpnState.Status.Started -> BoxService.stop(this)
+            VpnState.Status.Started, VpnState.Status.Starting -> BoxService.stop(this)
             VpnState.Status.Stopped -> {
                 val ask = VpnService.prepare(this)
                 if (ask != null) vpnPermission.launch(ask) else startVpn()

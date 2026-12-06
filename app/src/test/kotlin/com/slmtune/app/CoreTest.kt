@@ -28,6 +28,21 @@ import java.nio.file.Files
  * handed to `sing-box check` — the same core version as on the phone.
  */
 class CoreTest {
+    @Test fun dnsAddressesKeepTheirTransportAndPort() {
+        val server = ShareLinks.parse("socks://127.0.0.1:1080")
+        val settings = Settings(
+            directDns = "tls://dns.example.com:8853",
+            remoteDns = "https://1.1.1.1:8443/custom",
+        )
+        val dir = java.io.File("missing")
+        val config = ConfigBuilder.build(settings, server, dir)
+        assertTrue(config.contains("\"type\":\"local\",\"tag\":\"bootstrap-dns\""))
+        assertTrue(config.contains("\"type\":\"tls\",\"server\":\"dns.example.com\",\"server_port\":8853,\"domain_resolver\":\"bootstrap-dns\""))
+        assertTrue(config.contains("\"type\":\"https\",\"server\":\"1.1.1.1\",\"server_port\":8443,\"path\":\"/custom\""))
+        val oldConfig = ConfigBuilder.build(settings.copy(directDns = "https://77.88.8.8/dns-query"), server, dir)
+        assertTrue(oldConfig.contains("\"type\":\"local\",\"tag\":\"direct-dns\""))
+    }
+
     private val links = listOf(
         "vless://1b671a64-40d5-491e-99b0-da01ff1f3341@1.2.3.4:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw&sid=6ba85179e30d4fc2&type=tcp#Reality",
         "vless://1b671a64-40d5-491e-99b0-da01ff1f3341@w.example.com:2087?encryption=none&security=tls&sni=w.example.com&fp=chrome&type=ws&host=w.example.com&path=%2Fabc#WS",

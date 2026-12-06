@@ -22,8 +22,8 @@ android {
         applicationId = "com.slmtune.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 412
-        versionName = "4.1.2 beta"
+        versionCode = 413
+        versionName = "4.1.3 beta"
         base.archivesName.set("SLMtune-$versionName".replace(' ', '-'))
     }
 

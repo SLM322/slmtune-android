@@ -9,7 +9,6 @@ import android.os.IBinder
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.TunOptions
-import kotlinx.coroutines.runBlocking
 
 class VPNService : VpnService(), PlatformInterfaceWrapper {
     private val box = BoxService(this, this)
@@ -25,11 +24,11 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
 
     override fun onRevoke() {
         // Another VPN took over, or the user switched it off in the system settings.
-        runBlocking { box.stopService() }
+        box.onRevoke()
     }
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        protect(fd)
+        check(protect(fd)) { "Android отказал в исключении сокета VPN из туннеля." }
     }
 
     override fun openTun(options: TunOptions): Int {
@@ -96,12 +95,16 @@ class VPNService : VpnService(), PlatformInterfaceWrapper {
 
             // Per-app: from OverrideOptions set by BoxService ("Приложения" screen).
             val include = options.includePackage
+            val requiresAllowedApp = include.hasNext()
+            var hasAllowedApp = false
             while (include.hasNext()) {
                 try {
                     builder.addAllowedApplication(include.next())
+                    hasAllowedApp = true
                 } catch (_: NameNotFoundException) {
                 }
             }
+            check(!requiresAllowedApp || hasAllowedApp) { "Ни одно из выбранных приложений больше не установлено." }
             val exclude = options.excludePackage
             while (exclude.hasNext()) {
                 try {
