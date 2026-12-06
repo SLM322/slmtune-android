@@ -4,6 +4,9 @@ inputs:
   apk-directory:
     description: Directory containing the release APKs
     required: true
+  api-level:
+    description: Android API level used by the emulator
+    default: '35'
 runs:
   using: composite
   steps:
@@ -17,7 +20,7 @@ runs:
       env:
         APK_DIRECTORY: ${{ inputs.apk-directory }}
       with:
-        api-level: 35
+        api-level: ${{ inputs.api-level }}
         arch: x86_64
         target: google_apis
         disable-animations: true

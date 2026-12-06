@@ -19,6 +19,11 @@ on:
         description: Existing Build run ID to check on the emulator without rebuilding
         required: false
         type: string
+      api_level:
+        description: Android API level for retesting an existing APK
+        default: '35'
+        type: choice
+        options: ['32', '35']
 
 permissions:
   contents: write
@@ -146,3 +151,4 @@ jobs:
       - uses: ./.github/actions/android-smoke
         with:
           apk-directory: out
+          api-level: ${{ inputs.api_level }}
