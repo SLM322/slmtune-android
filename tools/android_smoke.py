@@ -99,8 +99,8 @@ def tap(label):
     adb("shell", "input", "tap", *find_button(label))
 
 
-def probe(port=None):
-    address, target_port = (HOST_IP, port) if port else (PROBE_IP, 80)
+def probe(port=None, host=HOST_IP):
+    address, target_port = (host, port) if port else (PROBE_IP, 80)
     socks = bytes((5, 1, 0, 5, 1, 0, 1, 192, 0, 2, 23, 0, 80)) if port else b""
     http = f"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n".encode()
     result = subprocess.run(
@@ -127,6 +127,7 @@ def start_xhttp(socks_port, directory):
         executable = archive.extract("xray", directory)
     os.chmod(executable, 0o700)
     config = {
+        "log": {"loglevel": "debug"},
         "inbounds": [{
             "listen": "127.0.0.1",
             "port": port,
@@ -227,7 +228,7 @@ def verify(apk, server, profile):
     tap("Весь трафик")
     tap("Подключить")
     find_button("Отключить")
-    for _ in range(25):
+    for _ in range(10):
         if probe():
             print("TCP request from another UID reached the SOCKS fixture via VPN.", flush=True)
             break
@@ -242,6 +243,22 @@ def verify(apk, server, profile):
     find_button("Подключить")
     assert not probe(), "VPN traffic continues after disconnect"
     print("VPN stopped; probe no longer reaches fixture.", flush=True)
+
+
+def diagnose_xray():
+    print(adb("root", check=False))
+    adb("wait-for-device")
+    root = f"/data/user/0/{PACKAGE}/no_backup/cores"
+    configs = adb("shell", "find", root, "-name", "config.json", check=False).splitlines()
+    for path in configs:
+        config = json.loads(adb("shell", "cat", path))
+        inbound = config["inbounds"][0]
+        outbound = config["outbounds"][0]
+        print(f"Android Xray inbound port: {inbound['port']}; transport: {outbound['streamSettings']}", flush=True)
+        print(f"Android Xray direct SOCKS probe: {probe(inbound['port'], '127.0.0.1')}", flush=True)
+    print(adb("shell", "ss", "-ltn", check=False))
+    connectivity = adb("shell", "dumpsys", "connectivity", check=False)
+    print("\n".join(line for line in connectivity.splitlines() if "tun0" in line or PACKAGE in line))
 
 
 def main():
@@ -265,6 +282,8 @@ def main():
             print(adb("shell", "cat", "/sdcard/slmtune-smoke.xml", check=False))
             print(adb("shell", "ip", "addr"))
             print(adb("logcat", "-d", "-s", "AndroidRuntime", "SLMtuneVpn", "Vpn"))
+            if args.transport == "xhttp":
+                diagnose_xray()
             raise
         finally:
             if peer:
