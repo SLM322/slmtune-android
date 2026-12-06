@@ -30,6 +30,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import com.slmtune.app.ui.RoutesScreen
 import com.slmtune.app.ui.ServersScreen
 import com.slmtune.app.ui.Slm
 import com.slmtune.app.ui.SlmTheme
+import com.slmtune.app.ui.SlmAppearance
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -78,7 +81,20 @@ class MainActivity : ComponentActivity() {
         // Dark app: light status and navigation bar icons.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        setContent { SlmTheme { Root() } }
+        setContent {
+            val settings by Store.settings.collectAsState()
+            val appearance = SlmAppearance.fromId(settings.appearance)
+            SideEffect {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val bars = if (appearance == SlmAppearance.Light) {
+                    SystemBarStyle.light(transparent, android.graphics.Color.BLACK)
+                } else {
+                    SystemBarStyle.dark(transparent)
+                }
+                enableEdgeToEdge(bars, bars)
+            }
+            SlmTheme(appearance) { Root() }
+        }
         handleIntent(intent)
     }
 
@@ -190,7 +206,10 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize().padding(pad)) {
                 if (myServersOpen.value) com.slmtune.app.ui.MyServersScreen(this@MainActivity) { myServersOpen.value = false }
                 else when (tab) {
-                    0 -> HomeScreen(this@MainActivity, onServers = { tab = 1 })
+                    0 -> HomeScreen(
+                        this@MainActivity, onServers = { tab = 1 }, onRoutes = { tab = 2 },
+                        onApps = { tab = 3 }, onSettings = { tab = 4 },
+                    )
                     1 -> ServersScreen(this@MainActivity)
                     2 -> RoutesScreen()
                     3 -> AppsScreen()

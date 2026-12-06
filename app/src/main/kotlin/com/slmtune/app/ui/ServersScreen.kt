@@ -26,7 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,10 +83,33 @@ fun ServersScreen(activity: MainActivity) {
             item {
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Серверы", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Slm.Text, modifier = Modifier.weight(1f))
-                    IconButton({ pingAll() }) { Icon(Icons.Filled.Speed, "Проверить пинг", tint = Slm.Text2) }
+                    IconButton({ pingAll() }) { Icon(Icons.Filled.Speed, "Проверить пинг", tint = Slm.Accent2) }
+                    Box {
+                        IconButton({ addMenu = true }) { Icon(Icons.Filled.Add, "Добавить сервер", tint = Slm.Accent2) }
+                        DropdownMenu(addMenu, { addMenu = false }) {
+                            DropdownMenuItem({ Text("Из буфера обмена") }, {
+                                addMenu = false
+                                val cb = activity.getSystemService(ClipboardManager::class.java)
+                                activity.importText(cb.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString() ?: "")
+                            })
+                            DropdownMenuItem({ Text("Сканировать QR-код") }, { addMenu = false; activity.scanQr() })
+                            DropdownMenuItem({ Text("Подписка по ссылке") }, { addMenu = false; subDialog = true })
+                            DropdownMenuItem({ Text("Cloudflare WARP (бесплатно)") }, {
+                                addMenu = false
+                                activity.toast("Регистрирую WARP у Cloudflare…")
+                                scope.launch {
+                                    runCatching { Warp.register() }
+                                        .onSuccess { Store.addServers(listOf(it)); activity.toast("Добавлен Cloudflare WARP") }
+                                        .onFailure { activity.toast(it.message ?: "WARP не зарегистрировался") }
+                                }
+                            })
+                            DropdownMenuItem({ Text("Группа серверов (самый быстрый, резерв)") }, { addMenu = false; groupDialog = true })
+                            DropdownMenuItem({ Text("Tor с мостами") }, { addMenu = false; torDialog = true })
+                        }
+                    }
                 }
                 if (settings.servers.isEmpty()) Hint(
-                    "Нажмите «+»: ссылка из буфера (vless://, hysteria2://, ss://…), QR-код камерой, подписка, бесплатный Cloudflare WARP. " +
+                    "Нажми «Добавить сервер»: ссылка из буфера (vless://, hysteria2://, ss://…), QR-код камерой, подписка, бесплатный Cloudflare WARP. " +
                         "Ссылки slmtune:// и «Поделиться» из Telegram тоже добавляют серверы.",
                     Modifier.padding(4.dp),
                 )
@@ -123,32 +145,9 @@ fun ServersScreen(activity: MainActivity) {
             items(own, key = { it.id }) { s ->
                 ServerRow(activity, s, s.id == settings.activeId || (settings.activeId.isEmpty() && s == settings.servers.first())) { cascadeFor = s }
             }
-            item { Spacer(Modifier.height(90.dp)) }
+            item { Spacer(Modifier.height(16.dp)) }
         }
 
-        Box(Modifier.align(Alignment.BottomEnd).padding(18.dp)) {
-            FloatingActionButton({ addMenu = true }, containerColor = Slm.Accent) { Icon(Icons.Filled.Add, "Добавить", tint = androidx.compose.ui.graphics.Color.White) }
-            DropdownMenu(addMenu, { addMenu = false }) {
-                DropdownMenuItem({ Text("Из буфера обмена") }, {
-                    addMenu = false
-                    val cb = activity.getSystemService(ClipboardManager::class.java)
-                    activity.importText(cb.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString() ?: "")
-                })
-                DropdownMenuItem({ Text("Сканировать QR-код") }, { addMenu = false; activity.scanQr() })
-                DropdownMenuItem({ Text("Подписка по ссылке") }, { addMenu = false; subDialog = true })
-                DropdownMenuItem({ Text("Cloudflare WARP (бесплатно)") }, {
-                    addMenu = false
-                    activity.toast("Регистрирую WARP у Cloudflare…")
-                    scope.launch {
-                        runCatching { Warp.register() }
-                            .onSuccess { Store.addServers(listOf(it)); activity.toast("Добавлен Cloudflare WARP") }
-                            .onFailure { activity.toast(it.message ?: "WARP не зарегистрировался") }
-                    }
-                })
-                DropdownMenuItem({ Text("Группа серверов (самый быстрый, резерв)") }, { addMenu = false; groupDialog = true })
-                DropdownMenuItem({ Text("Tor с мостами") }, { addMenu = false; torDialog = true })
-            }
-        }
     }
 
     if (subDialog) {
@@ -258,8 +257,8 @@ private fun ServerRow(activity: MainActivity, s: Server, active: Boolean, onCasc
     val settings = Store.settings.value
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp)
-            .background(if (active) Slm.Tint else Slm.Card, RoundedCornerShape(12.dp))
-            .then(if (active) Modifier.border(1.dp, Slm.Accent, RoundedCornerShape(12.dp)) else Modifier)
+            .background(if (active) Slm.Tint else Slm.Card, RoundedCornerShape(8.dp))
+            .border(1.dp, if (active) Slm.Accent else Slm.Line, RoundedCornerShape(8.dp))
             .clickable { Store.update { it.copy(activeId = s.id) } }
             .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

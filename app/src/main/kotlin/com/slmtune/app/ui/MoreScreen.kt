@@ -47,7 +47,30 @@ import com.slmtune.app.core.WifiRules
 fun MoreScreen(activity: MainActivity) {
     val settings by Store.settings.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
-        Text("Ещё", Modifier.padding(top = 14.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Slm.Text)
+        Text("Настройки", Modifier.padding(top = 14.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Slm.Text)
+
+        SectionTitle("Оформление")
+        SlmCard {
+            var themeMenu by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().clickable { themeMenu = true }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Тема", color = Slm.Text, fontWeight = FontWeight.SemiBold)
+                    Hint(SlmAppearance.fromId(settings.appearance).title)
+                }
+                Icon(Icons.Filled.ChevronRight, null, tint = Slm.Accent2)
+            }
+            DropdownMenu(themeMenu, { themeMenu = false }) {
+                SlmAppearance.entries.forEach { appearance ->
+                    DropdownMenuItem(text = { Text(appearance.title) }, onClick = {
+                        themeMenu = false
+                        Store.update { it.copy(appearance = appearance.id) }
+                    })
+                }
+            }
+        }
 
         SectionTitle("Мои серверы")
         SlmCard {

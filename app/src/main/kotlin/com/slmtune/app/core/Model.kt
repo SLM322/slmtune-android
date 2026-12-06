@@ -85,6 +85,7 @@ data class Settings(
     /** Unknown Wi-Fi networks: connect automatically. */
     val wifiOtherConnect: Boolean = false,
     val language: String = "",
+    val appearance: String = "violet",
     /** Hysteria 2 through the official client (full build) instead of sing-box's own. */
     val hysteriaOfficial: Boolean = false,
     /** "Мои серверы": own VPSes set up over SSH. */
