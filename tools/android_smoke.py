@@ -1,7 +1,10 @@
 """Install a release APK and check TCP through Android's VPN from the shell UID."""
 
 import argparse
+import ipaddress
 import re
+import select
+import socket
 import socketserver
 import subprocess
 import threading
@@ -13,6 +16,7 @@ PACKAGE = "com.slmtune.app"
 PROBE_IP = "192.0.2.23"
 HOST_IP = "10.0.2.2"
 BODY = b"slmtune-tun-ok"
+DNS_IP = "1.1.1.1"
 
 
 class SocksFixture(socketserver.StreamRequestHandler):
@@ -26,7 +30,14 @@ class SocksFixture(socketserver.StreamRequestHandler):
         if request != b"\x05\x01\x00\x01":
             return
         target = self.rfile.read(6)
-        if target != bytes((192, 0, 2, 23, 0, 80)):
+        if len(target) != 6:
+            return
+        ip = str(ipaddress.IPv4Address(target[:4]))
+        port = int.from_bytes(target[4:], "big")
+        if (ip, port) == (DNS_IP, 443):
+            self.forward_dns()
+            return
+        if (ip, port) != (PROBE_IP, 80):
             self.wfile.write(b"\x05\x04\x00\x01" + bytes(6))
             return
         self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
@@ -39,6 +50,21 @@ class SocksFixture(socketserver.StreamRequestHandler):
             + b"\r\n\r\n"
             + BODY
         )
+
+    def forward_dns(self):
+        with socket.create_connection((DNS_IP, 443), timeout=10) as upstream:
+            self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
+            self.server.dns_connections += 1
+            while True:
+                ready, _, _ = select.select([self.request, upstream], [], [], 10)
+                if not ready:
+                    return
+                for source in ready:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    destination = upstream if source is self.request else self.request
+                    destination.sendall(data)
 
 
 def adb(*args, check=True, timeout=30):
@@ -77,7 +103,8 @@ def probe(port=None):
     return BODY in result.stdout
 
 
-def verify(apk, port):
+def verify(apk, server):
+    port = server.server_address[1]
     adb("install", "-g", apk, timeout=120)
     adb("shell", "svc", "wifi", "enable")
     for attempt in range(24):
@@ -107,6 +134,10 @@ def verify(apk, port):
         time.sleep(2)
     else:
         raise RuntimeError("VPN probe never reached the SOCKS fixture")
+    dns_result = adb("shell", "ping", "-c", "1", "-W", "2", "example.com", check=False, timeout=30)
+    if "PING example.com (" not in dns_result or not server.dns_connections:
+        raise RuntimeError(f"Android DNS through the VPN failed: {dns_result!r}; DoH connections: {server.dns_connections}")
+    print("Android resolved example.com through the VPN DNS transport.", flush=True)
     tap("Отключить")
     find_button("Подключить")
     assert not probe(), "VPN traffic continues after disconnect"
@@ -119,10 +150,10 @@ def main():
     args = parser.parse_args()
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture) as server:
         server.daemon_threads = True
-        port = server.server_address[1]
+        server.dns_connections = 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            verify(args.apk, port)
+            verify(args.apk, server)
         except Exception:
             adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
             print(adb("shell", "cat", "/sdcard/slmtune-smoke.xml", check=False))
