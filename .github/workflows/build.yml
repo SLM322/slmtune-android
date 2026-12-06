@@ -14,6 +14,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      apk_run_id:
+        description: Existing Build run ID to check on the emulator without rebuilding
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -24,6 +29,7 @@ env:
 
 jobs:
   build:
+    if: inputs.apk_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -109,20 +115,10 @@ jobs:
           path: out/
           retention-days: 14
 
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
       - name: Android VPN smoke test
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: ./.github/actions/android-smoke
         with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: python3 tools/android_smoke.py "$(find out -name '*full-x86_64-release.apk' -print -quit)"
+          apk-directory: out
 
       # Only release-key builds are published: a debug-signed APK can't update an installed official one.
       - name: Release
@@ -131,3 +127,22 @@ jobs:
         with:
           files: out/*
           prerelease: ${{ contains(github.ref_name, 'beta') }}
+
+  retest:
+    if: inputs.apk_run_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: SLMtune-android-*
+          path: out
+          run-id: ${{ inputs.apk_run_id }}
+          github-token: ${{ github.token }}
+      - uses: ./.github/actions/android-smoke
+        with:
+          apk-directory: out

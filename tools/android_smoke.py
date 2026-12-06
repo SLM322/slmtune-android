@@ -46,7 +46,7 @@ def adb(*args, check=True, timeout=30):
     ).stdout
 
 
-def tap(label):
+def find_button(label):
     for _ in range(10):
         adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
         raw = adb("shell", "cat", "/sdcard/slmtune-smoke.xml", check=False)
@@ -54,18 +54,25 @@ def tap(label):
             for node in ET.fromstring(raw).iter("node"):
                 if node.get("text") == label:
                     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-                    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-                    return
+                    return str((x1 + x2) // 2), str((y1 + y2) // 2)
         time.sleep(1)
     raise RuntimeError(f"Button missing: {label}: {raw}")
 
 
-def probe():
-    command = f"printf 'GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n' | toybox nc -w 3 {PROBE_IP} 80"
+def tap(label):
+    adb("shell", "input", "tap", *find_button(label))
+
+
+def probe(port=None):
+    destination = f"127.0.0.1 {port}" if port else f"{PROBE_IP} 80"
+    socks = r"\005\001\000\005\001\000\001\300\000\002\027\000\120" if port else ""
+    http = fr"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n"
+    command = f"printf '{socks}{http}' | toybox nc -w 3 {destination}"
     return BODY.decode() in adb("shell", command, check=False, timeout=12)
 
 
 def verify(apk, port):
+    assert probe(port), "Guest cannot reach the fixture via adb reverse"
     adb("install", "-g", apk, timeout=120)
     adb("shell", "appops", "set", PACKAGE, "ACTIVATE_VPN", "allow")
     adb(
@@ -73,7 +80,11 @@ def verify(apk, port):
         "-a", "android.intent.action.SEND", "-t", "text/plain", "--es",
         "android.intent.extra.TEXT", f"socks://127.0.0.1:{port}#Smoke",
     )
+    find_button("Smoke")
+    tap("Всё кроме РФ")
+    tap("Весь трафик")
     tap("Подключить")
+    find_button("Отключить")
     for _ in range(25):
         if probe():
             print("TCP request from another UID reached the SOCKS fixture via VPN.", flush=True)
@@ -82,14 +93,9 @@ def verify(apk, port):
     else:
         raise RuntimeError("VPN probe never reached the SOCKS fixture")
     tap("Отключить")
-    tap_check = adb("shell", "dumpsys", "connectivity")
-    for _ in range(10):
-        if not re.search(r"Transports: VPN[^\n]*OwnerUid:", tap_check) and not probe():
-            print("VPN stopped; probe no longer reaches fixture.", flush=True)
-            return
-        time.sleep(2)
-        tap_check = adb("shell", "dumpsys", "connectivity")
-    raise RuntimeError("VPN is still active after disconnect")
+    find_button("Подключить")
+    assert not probe(), "VPN traffic continues after disconnect"
+    print("VPN stopped; probe no longer reaches fixture.", flush=True)
 
 
 def main():
@@ -104,7 +110,10 @@ def main():
             adb("reverse", f"tcp:{port}", f"tcp:{port}")
             verify(args.apk, port)
         except Exception:
-            print(adb("logcat", "-d", "-t", "650", "-s", "AndroidRuntime", "SLMtuneVpn", "Vpn"))
+            adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
+            print(adb("shell", "cat", "/sdcard/slmtune-smoke.xml", check=False))
+            print(adb("shell", "ip", "addr"))
+            print(adb("logcat", "-d", "-s", "AndroidRuntime", "SLMtuneVpn", "Vpn"))
             raise
         finally:
             adb("reverse", "--remove", f"tcp:{port}", check=False)

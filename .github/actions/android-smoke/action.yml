@@ -1,0 +1,24 @@
+name: Android VPN smoke test
+description: Boot Android and check an assembled APK with the local VPN fixture.
+inputs:
+  apk-directory:
+    description: Directory containing the release APKs
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Enable KVM
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - uses: reactivecircus/android-emulator-runner@v2
+      env:
+        APK_DIRECTORY: ${{ inputs.apk-directory }}
+      with:
+        api-level: 35
+        arch: x86_64
+        target: google_apis
+        disable-animations: true
+        script: python3 tools/android_smoke.py "$(find "$APK_DIRECTORY" -name '*full-x86_64-release.apk' -print -quit)"
