@@ -78,8 +78,17 @@ def probe(port=None):
 
 
 def verify(apk, port):
-    assert probe(port), "Guest cannot reach the fixture on the emulator host"
     adb("install", "-g", apk, timeout=120)
+    adb("shell", "svc", "wifi", "enable")
+    for attempt in range(24):
+        if probe(port):
+            break
+        if attempt == 5:
+            print(adb("shell", "cmd", "wifi", "status", check=False))
+            print(adb("shell", "cmd", "wifi", "connect-network", "AndroidWifi", "open", check=False))
+        time.sleep(3)
+    else:
+        raise RuntimeError("Guest did not get a working network route after boot")
     adb("shell", "appops", "set", PACKAGE, "ACTIVATE_VPN", "allow")
     adb(
         "shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity",
