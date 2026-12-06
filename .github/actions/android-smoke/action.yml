@@ -7,6 +7,9 @@ inputs:
   api-level:
     description: Android API level used by the emulator
     default: '35'
+  transport:
+    description: Test profile transport
+    default: socks
 runs:
   using: composite
   steps:
@@ -19,9 +22,10 @@ runs:
     - uses: reactivecircus/android-emulator-runner@v2
       env:
         APK_DIRECTORY: ${{ inputs.apk-directory }}
+        TEST_TRANSPORT: ${{ inputs.transport }}
       with:
         api-level: ${{ inputs.api-level }}
         arch: x86_64
         target: google_apis
         disable-animations: true
-        script: python3 tools/android_smoke.py "$(find "$APK_DIRECTORY" -name '*full-x86_64-release.apk' -print -quit)"
+        script: python3 tools/android_smoke.py "$(find "$APK_DIRECTORY" -name '*full-x86_64-release.apk' -print -quit)" --transport "$TEST_TRANSPORT"

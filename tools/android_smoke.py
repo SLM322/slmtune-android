@@ -2,14 +2,19 @@
 
 import argparse
 import ipaddress
+import json
 import re
 import select
+import shlex
 import socket
 import socketserver
 import subprocess
+import tempfile
 import threading
 import time
+import uuid
 import xml.etree.ElementTree as ET
+import zipfile
 
 
 PACKAGE = "com.slmtune.app"
@@ -103,7 +108,42 @@ def probe(port=None):
     return BODY in result.stdout
 
 
-def verify(apk, server):
+def start_xhttp(apk, socks_port, directory):
+    profile_id = str(uuid.uuid4())
+    port = 17443
+    with zipfile.ZipFile(apk) as archive:
+        executable = archive.extract("lib/x86_64/libxray.so", directory)
+    config = {
+        "inbounds": [{
+            "listen": "127.0.0.1",
+            "port": port,
+            "protocol": "vless",
+            "settings": {"decryption": "none", "clients": [{"id": profile_id}]},
+            "streamSettings": {
+                "network": "xhttp",
+                "xhttpSettings": {"path": "/slmtune-smoke", "mode": "stream-one"},
+            },
+        }],
+        "outbounds": [{
+            "protocol": "socks",
+            "settings": {"servers": [{"address": HOST_IP, "port": socks_port}]},
+        }],
+    }
+    config_path = f"{directory}/server.json"
+    with open(config_path, "w", encoding="utf-8") as file:
+        json.dump(config, file)
+    adb("push", executable, "/data/local/tmp/slmtune-xray")
+    adb("push", config_path, "/data/local/tmp/slmtune-xray-server.json")
+    adb("shell", "chmod", "700", "/data/local/tmp/slmtune-xray")
+    process = subprocess.Popen([
+        "adb", "shell", "/data/local/tmp/slmtune-xray", "run", "-c",
+        "/data/local/tmp/slmtune-xray-server.json",
+    ])
+    url = f"vless://{profile_id}@127.0.0.1:{port}?type=xhttp&mode=stream-one&path=%2Fslmtune-smoke#Smoke"
+    return process, url
+
+
+def verify(apk, server, profile):
     port = server.server_address[1]
     adb("install", "-g", apk, timeout=120)
     adb("shell", "svc", "wifi", "enable")
@@ -120,7 +160,7 @@ def verify(apk, server):
     adb(
         "shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity",
         "-a", "android.intent.action.SEND", "-t", "text/plain", "--es",
-        "android.intent.extra.TEXT", f"socks://{HOST_IP}:{port}#Smoke",
+        "android.intent.extra.TEXT", shlex.quote(profile),
     )
     find_button("Smoke")
     tap("Всё кроме РФ")
@@ -147,19 +187,29 @@ def verify(apk, server):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
+    parser.add_argument("--transport", choices=("socks", "xhttp"), default="socks")
     args = parser.parse_args()
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture) as server:
+    with tempfile.TemporaryDirectory() as directory, socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture) as server:
         server.daemon_threads = True
         server.dns_connections = 0
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        peer = None
         try:
-            verify(args.apk, server)
+            port = server.server_address[1]
+            profile = f"socks://{HOST_IP}:{port}#Smoke"
+            if args.transport == "xhttp":
+                peer, profile = start_xhttp(args.apk, port, directory)
+            verify(args.apk, server, profile)
         except Exception:
             adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
             print(adb("shell", "cat", "/sdcard/slmtune-smoke.xml", check=False))
             print(adb("shell", "ip", "addr"))
             print(adb("logcat", "-d", "-s", "AndroidRuntime", "SLMtuneVpn", "Vpn"))
             raise
+        finally:
+            if peer:
+                peer.terminate()
+                peer.wait(timeout=10)
 
 
 if __name__ == "__main__":

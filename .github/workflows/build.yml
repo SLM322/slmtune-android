@@ -24,6 +24,11 @@ on:
         default: '35'
         type: choice
         options: ['32', '35']
+      transport:
+        description: Test profile transport
+        default: socks
+        type: choice
+        options: [socks, xhttp]
 
 permissions:
   contents: write
@@ -152,3 +157,4 @@ jobs:
         with:
           apk-directory: out
           api-level: ${{ inputs.api_level }}
+          transport: ${{ inputs.transport }}
