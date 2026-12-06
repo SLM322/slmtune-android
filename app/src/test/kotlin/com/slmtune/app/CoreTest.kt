@@ -137,6 +137,7 @@ class CoreTest {
             val proxy = outs.first { it["tag"]!!.jsonPrimitive.content == "proxy" }
             assertEquals("socks", proxy["type"]!!.jsonPrimitive.content)
             assertEquals(20000, proxy["server_port"]!!.jsonPrimitive.content.toInt())
+            assertEquals("127.0.0.1", proxy["inet4_bind_address"]!!.jsonPrimitive.content)
             assertTrue(json.contains("\"mixed\""))
             check(json, "backend-${s.kind}")
         }

@@ -67,6 +67,8 @@ object Outbounds {
         into.backends[s.id]?.let { port ->
             into.outbounds += buildJsonObject {
                 put("type", "socks"); put("tag", tag); put("server", "127.0.0.1"); put("server_port", port); put("version", "5")
+                // This SOCKS listener is local. Do not bind its client socket to Android's Wi-Fi/cellular network.
+                put("inet4_bind_address", "127.0.0.1")
             }
             return into
         }
