@@ -28,7 +28,7 @@ on:
         description: Test profile transport
         default: socks
         type: choice
-        options: [socks, xhttp]
+        options: [socks, vless, xhttp]
 
 permissions:
   contents: write

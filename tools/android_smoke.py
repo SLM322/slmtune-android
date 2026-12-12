@@ -130,7 +130,7 @@ def probe(port=None, host=HOST_IP):
                 process.kill()
 
 
-def start_xhttp(socks_port, directory):
+def start_vless(socks_port, directory, transport):
     profile_id = str(uuid.uuid4())
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -144,6 +144,10 @@ def start_xhttp(socks_port, directory):
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         executable = archive.extract("xray", directory)
     os.chmod(executable, 0o700)
+    stream = {"network": "raw"} if transport == "vless" else {
+        "network": "xhttp",
+        "xhttpSettings": {"path": "/slmtune-smoke", "mode": "stream-one", "xPaddingBytes": "100-1000"},
+    }
     config = {
         "log": {"loglevel": "debug"},
         "inbounds": [{
@@ -151,10 +155,7 @@ def start_xhttp(socks_port, directory):
             "port": port,
             "protocol": "vless",
             "settings": {"decryption": "none", "clients": [{"id": profile_id}]},
-            "streamSettings": {
-                "network": "xhttp",
-                "xhttpSettings": {"path": "/slmtune-smoke", "mode": "stream-one"},
-            },
+            "streamSettings": stream,
         }],
         "outbounds": [{
             "protocol": "socks",
@@ -166,16 +167,17 @@ def start_xhttp(socks_port, directory):
         json.dump(config, file)
     process = subprocess.Popen([executable, "run", "-c", config_path])
     try:
-        check_xhttp_peer(executable, port, profile_id, directory)
+        check_vless_peer(executable, port, profile_id, stream, directory)
     except Exception:
         process.terminate()
         process.wait(timeout=10)
         raise
-    url = f"vless://{profile_id}@{HOST_IP}:{port}?type=xhttp&mode=stream-one&path=%2Fslmtune-smoke#Smoke"
+    query = "type=tcp" if transport == "vless" else "type=xhttp&mode=stream-one&path=%2Fslmtune-smoke"
+    url = f"vless://{profile_id}@{HOST_IP}:{port}?{query}#Smoke"
     return process, url
 
 
-def check_xhttp_peer(executable, port, profile_id, directory):
+def check_vless_peer(executable, port, profile_id, stream, directory):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         control_port = listener.getsockname()[1]
@@ -188,10 +190,7 @@ def check_xhttp_peer(executable, port, profile_id, directory):
                 "address": "127.0.0.1", "port": port,
                 "users": [{"id": profile_id, "encryption": "none"}],
             }]},
-            "streamSettings": {
-                "network": "xhttp", "security": "none",
-                "xhttpSettings": {"path": "/slmtune-smoke", "mode": "stream-one", "xPaddingBytes": "100-1000"},
-            },
+            "streamSettings": stream,
         }],
     }
     config_path = f"{directory}/control.json"
@@ -206,7 +205,7 @@ def check_xhttp_peer(executable, port, profile_id, directory):
             except ConnectionRefusedError:
                 time.sleep(0.5)
         else:
-            raise RuntimeError("The XHTTP control client did not start")
+            raise RuntimeError("The VLESS control client did not start")
         with connection, connection.makefile("rb") as response:
             connection.sendall(bytes((5, 1, 0)))
             assert response.read(2) == b"\x05\x00"
@@ -215,8 +214,8 @@ def check_xhttp_peer(executable, port, profile_id, directory):
             connection.sendall(f"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n".encode())
             while response.readline() not in (b"\r\n", b""):
                 pass
-            assert response.read(len(BODY)) == BODY, "The XHTTP test peer failed the host control probe"
-        print("XHTTP peer passed the independent host control probe.", flush=True)
+            assert response.read(len(BODY)) == BODY, "The VLESS test peer failed the host control probe"
+        print("VLESS peer passed the independent host control probe.", flush=True)
     finally:
         client.terminate()
         client.wait(timeout=10)
@@ -282,7 +281,7 @@ def diagnose_xray():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
-    parser.add_argument("--transport", choices=("socks", "xhttp"), default="socks")
+    parser.add_argument("--transport", choices=("socks", "vless", "xhttp"), default="socks")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory, socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture) as server:
         server.daemon_threads = True
@@ -292,8 +291,8 @@ def main():
         try:
             port = server.server_address[1]
             profile = f"socks://{HOST_IP}:{port}#Smoke"
-            if args.transport == "xhttp":
-                peer, profile = start_xhttp(port, directory)
+            if args.transport in ("vless", "xhttp"):
+                peer, profile = start_vless(port, directory, args.transport)
             verify(args.apk, server, profile)
         except Exception:
             adb("shell", "uiautomator", "dump", "/sdcard/slmtune-smoke.xml", check=False)
