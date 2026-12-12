@@ -135,7 +135,9 @@ object ConfigBuilder {
                     put("mtu", 1400)
                     put("auto_route", true)
                     put("strict_route", true)
-                    put("stack", "mixed")
+                    // Separate cores require excluding our UID from the Android VPN.
+                    // Keep the TCP side inside the TUN instead of relying on sockets under that UID.
+                    put("stack", if (backends.isEmpty()) "mixed" else "gvisor")
                     // Local network (router, printers, casting) stays outside the tunnel.
                     if (s.lanBypass) put("route_exclude_address", arr(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4")))
                 })
