@@ -103,13 +103,31 @@ def probe(port=None, host=HOST_IP):
     address, target_port = (host, port) if port else (PROBE_IP, 80)
     socks = bytes((5, 1, 0, 5, 1, 0, 1, 192, 0, 2, 23, 0, 80)) if port else b""
     http = f"GET / HTTP/1.1\r\nHost: {PROBE_IP}\r\nConnection: close\r\n\r\n".encode()
-    result = subprocess.run(
+    # Keep the sending side open while VLESS establishes its upstream stream.
+    # EOF on adb stdin would make nc send a TCP FIN before a browser normally would.
+    with subprocess.Popen(
         ["adb", "shell", "-T", "toybox", "nc", "-w", "3", "-W", "5", address, str(target_port)],
-        input=socks + http, capture_output=True, timeout=12,
-    )
-    if port:
-        print(f"Fixture control: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}", flush=True)
-    return BODY in result.stdout
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            process.stdin.write(socks + http)
+            process.stdin.flush()
+            deadline = time.monotonic() + 10
+            response = bytearray()
+            while time.monotonic() < deadline:
+                reads, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
+                if not reads:
+                    break
+                chunk = os.read(process.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                response.extend(chunk)
+                if BODY in response:
+                    return True
+            return False
+        finally:
+            if process.poll() is None:
+                process.kill()
 
 
 def start_xhttp(socks_port, directory):
